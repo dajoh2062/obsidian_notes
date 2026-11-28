@@ -685,6 +685,8 @@ I/O controller:
 - Status reg: Status of read/write operation.
 
 ![[{A9C61033-DD73-45F9-A93D-B9DD78F25B24}.png]]
+
+
 Addressing I/O devices: 
 - Memory mapped: I/O controller registers are mapped to a dedicated portion of memory. Regular load/store instructions can be used to access I/O devices. Uses memory space.
 - Isolated/port-mapped/I/O - mapped: Seperate memory space, with specialy instructions. Uses in/out in x86.
@@ -1013,7 +1015,7 @@ Translation Lookaside Buffer (TLB):
 - TLB miss: Access page table and save translation in TLB.
 
 
-# 6 - Small microcontrollers and Energy efficiency
+### 6 - Small microcontrollers and Energy efficiency
 
 Microchip:
 - Microchip Technology is an American company that designs and manufactures semiconductors.

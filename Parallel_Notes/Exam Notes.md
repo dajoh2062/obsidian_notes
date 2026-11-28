@@ -639,9 +639,9 @@ Send and receive:
 - For mutual exchanges, avoids deadlock.
 ```c
 int MPI_Sendrecv (
-const void *sbuf, int scount, MPI_Datatype stype, int dest,
-void *rbuf, int rcount, MPI_Datatype rtype, int source,
-MPI_Comm communicator, MPI_Status *status
+	const void *sbuf, int scount, MPI_Datatype stype, int dest,
+	void *rbuf, int rcount, MPI_Datatype rtype, int source,
+	MPI_Comm communicator, MPI_Status *status
 );
 ```
 
