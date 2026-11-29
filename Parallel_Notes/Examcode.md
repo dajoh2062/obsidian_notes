@@ -1,0 +1,9 @@
+
+# MPI
+
+# Pthreads
+
+# OpenMP
+
+# CUDA
+

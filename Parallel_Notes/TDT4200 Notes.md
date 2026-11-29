@@ -1131,3 +1131,735 @@ int main(int argc, char **argv)
 ```
 
 
+
+## 17 - Pthreads introduction
+
+What:
+- Uses threads within same process to create thread level parallelism.
+- Seperate stack, IP and SP for each thread. Shared heap, data and text.
+- Shared memory parallism, where private work space is stack and shared global work space is heap and data.
+
+Concept of concurrency:
+- Can improve programs by relaxing the restriction that the statements must only be completed in one specific order.
+- Examples: database transactions, computations, web pages served, image rendered.
+
+The PRAM model:
+- Parallel random access machine, simplfied theoretical computer.
+- Four conflict write policies:
+	- Common value: Only allows asignment if values are the same.
+	- Arbitrary (Actually used): Random value among the attempts.
+	- Priority: Gets value from highest priority thread.
+	- Reduction: Assigns result by doing a operation on the attemps, such as sum, prodcut, AND.
+
+Race Condition:
+- Occurs when multiple threads access shared data concurrently (with at least one modifying it), and the result depends on the order or timing of execution.
+- The code segment that must not overlap is called a critical section.
+
+
+Mechanisms to achieve exclusive access in critial sections:
+- Atomic operations
+- Load Linked & Store Conditional instructions
+- Mutex (lock) and semaphore data structures
+- Higher-level programming model constructs
+- All need hardware support for underlying operations. Dijkstras implementation in purely software leads to very slow performance.
+
+Pthreads operations:
+- Start.
+- Stop.
+- Set and release a memory lock.
+- Wait until some other thread wakes them up.
+- Wait for every other thread at a barrier.
+
+Pthread limitations:
+- Slow implemetation and lots of code required for tasks.
+- Alternative: OpenMP.
+
+
+## 18 - Creating and removing pthreads
+
+![[Screenshot 2026-10-12 at 18.07.06.png|641]]
+Using pthreads:
+- Posix: Portable Operating System interface.
+- Requires OS support, which most do.
+- Need a function to call.
+- `#include <pthreads.h>`
+- `-pthread` compiler flag
+- "Threadable" functions have this signature ```void *my_function ( void *argument ){}```. 
+- The function body will have to cast the argument into the type it expects.
+- The caller of the function will have to cast the return value to what it expects.
+- `pthread_t mythread;`
+- `pthread_create(&mythread, settings, &function, &argument);`
+- `pthread_join(thread, &result);
+- Settings: can set priority, lifetime, stacksize and more.
+
+Example:
+```c
+#include <pthread.h>
+#include <stdio.h>
+
+void *double_number(void *argument) {
+    int *number = (int *)argument;  // We know the argument points to an int
+
+    *number = *number * 2;   // Modify that int
+    return argument;        // Return a pointer to the same int
+}
+
+int main(void) {
+    int value = 21;
+    pthread_t thread;
+
+    // Pass the address of value to double_number:
+    pthread_create(&thread, NULL, double_number, &value);
+    // (thread address, settings, function, argument)
+
+    void *result;
+    pthread_join(thread, &result); // Wait and collect its returned pointer
+
+    int *answer = (int *)result;
+    printf("%d\n", *answer);       // Prints 42
+
+    return 0;
+}
+```
+
+
+HPC - style pthreads:
+- Usually dont want more threads than cores.
+- All threads tend to do same thing.
+- Perform on large amount of shared data, making it pointless to pass and recieve values from function calls.
+- Works by giving each thread unique index and calculating its parts from of the global problem from the index and total number.
+- Common to switch the void* argument for an integer instead, an have the amount of threads as a global variable (because memory addresses are intergers anyway).
+
+## 19 - Pthread operations and synchronization
+
+### Lock/unlock
+
+01_pi_seq:
+- Sequentially estimating pi using integration.
+
+02_pi_nolock.c:
+- Parallelizing it badly.
+- Making pi global and everyone contributes to the same variable.
+- Get wrong answer because of race condition, and bad performance.
+
+03_pi_diy_lock.c:
+- Attempt at mutex.
+- Using a shared integer "flag" to say whose turn it is given by ``
+  `flag = (flag + 1) % n_threads` and `while (flag != tid)`
+- Each thread busy waits for their turn.
+- Serialized but only without certain compiler optimizations. With optimizations it might cause a deadlock.
+- Volatile keyword is not memory fence or prevent race conditions, but it stops the compiler from moving read and write instructions that access it around in the code.
+
+04_pi_mutex.c:
+- shared variable `pthread_mutex_t lock;`
+- Initialize with `pthread_mutex_init (&lock, NULL);`
+- Destroy with ``pthread_mutex_destory (&lock);`
+- Still bad performance.
+- Can use the lock with the following sequence:
+```C
+pthread_mutex_lock ( &lock );
+pi += H / (1.0 + x*x);
+pthread_mutex_unlock ( &lock );
+```
+
+
+05_pi_mutex_fast.c:
+- Make local partial sums then update shared variable safely in the end.
+```C
+pthread_mutex_lock ( &lock );
+pi += pi_local;
+pthread_mutex_unlock ( &lock );
+```
+
+
+Synchronized iterations:
+- Many scientific applications use this kind of data-parallel computation seperated by synchronization. Lots of parallel programs use this pattern aswell.
+
+
+### Condition variables
+
+06_pi_cond_signal.c:
+
+- Uses a mutex, condition variable, and counter.
+- Early arrivals lock, increment the counter, and sleep.
+- Waiting releases the mutex so other threads can arrive.
+- The final arrival sees that everyone has arrived and skips sleeping.
+- It decrements the counter, signals one waiting thread, and unlocks.
+- Each awakened thread regains the lock, decrements the counter, and signals another.
+- The final departing thread skips signaling because nobody remains.
+- Threads are released through a chain of wake-ups.
+
+Two barriers are used:
+
+- First: ensure everyone has finished contributing to `pi`.
+- Then one thread uses the result and resets `pi`.
+- Second: ensure the reset finishes before anyone starts adding the next round's contributions.
+- The slides use separate arrival/departure counters and condition variables, plus a mutex for `pi`.
+
+
+
+07_pi_cond_broadcast.c:
+
+- Early arrivals add their local sums, increment the arrival counter, and sleep.
+- The final arrival adds its contribution and gets the completed sum.
+- It prints the result, resets `pi` and the arrival counter, then broadcasts.
+- It unlocks so awakened threads can continue.
+- Only one mutex and one condition variable are needed in this design.
+- No second barrier is needed because the final arrival completes the reset before releasing everyone.
+
+
+### Built-in barrier
+
+08_pi_barrier.c:
+
+- Uses `pthread_barrier_t`.
+- Initialize with `pthread_barrier_init(&barrier, NULL, n_threads)`.
+- Wait with `pthread_barrier_wait(&barrier)`.
+- Threads wait until `n_threads` have arrived.
+- The barrier resets automatically for reuse.
+- Destroy with `pthread_barrier_destroy(&barrier)`.
+- This pi example uses two barrier waits: before and after processing/resetting the result.
+
+
+## 20 - OpenMP introduction
+
+Open multi-processing:
+- Unit of parallelism is threads.
+- More covenient way to use pthreads, and often implemented with ptreads.
+- Its core is a set of language extensions that must be supported by the compiler.
+- It also has a runtime library of functions that you can call to inspect the state of what the compiler has generated.
+- `-fopenmp` compile flag.
+-  Number of threads; OS recognized corecount or environment variable "OMP_NUM_THREADS". Or use `#pragma omp parallel num_threads(4)`
+
+
+Thread count and thread-id:
+- `int tid = omp_get_thread_num();`
+- `int n_threads = omp_get_num_threads();`
+
+Mutex:
+- `omp_lock_t lock;` called outside of functions (global).
+- `omp_init_lock ( &lock );` called before parallel segment.
+- `omp_set_lock ( &lock );` called before critial code.
+- `omp_unset_lock ( &lock );` called after critial code.
+- `omp_destroy_lock ( &lock );` called after parallel section.
+
+
+Barrier:
+- `#pragma omp barrier`  Wait until every entry is ready
+
+
+Other common OpenMP directives:
+- `#pragma omp parallel` parallel basic block.
+- `#pragma omp for` divides for loop iterations among threads.
+- `#pragma omp parallel for` Combines the above: starts a parallel region and divides the loop among its threads.
+- `#pragma omp single` One thread executes the block; the others skip it.
+- `#pragma omp critical` Allows only one thread at a time into the protected block. Every thread that reaches it gets a turn.
+- `#pragma omp atomic` Protects a supported operation on one memory location, such as counter++.
+
+Condition variables: 
+- No direct equivalent of pthread_cond_t for thread signaling.
+
+Performance: 
+- Keep critical sections short; busy waiting and using more threads than cores can hurt performance.
+
+Correctness: 
+- Easier than pthreads, but you must still handle shared/private variables and choose safe parallel work.
+
+Examples: 
+- Manually using thread IDs and counts demonstrates the connection to pthreads; typical OpenMP code uses higher-level constructs.
+
+Why learn pthreads: 
+- Helps you understand what OpenMP handles behind the scenes.
+
+## 21 - Atomicity in OpenMP
+![[{251191C3-6CBF-4952-8C5D-752E7C700864}.png]]
+History of shared memory:
+- Dancehall architectures: 
+	- 1 core per chip, no cache memory and comparable clock rates for cpu and memory bus. 
+	- This gave use a architecture of multiple cpus and memory banks connected. All memory was shared by every CPU, Uniform memory access (UMA), therefore any cpu can contact any other cpu. 
+	- Another name is "Symmetric Multiprocessor" (SMP). Came with race condition.
+- The interconnect fabric+cpu design therefore supported atomic operations such as (fetch-and-phi): 
+	- Test-and-set : sets flag to 1, and returns previous
+	- Fetch-and-increment : returns x, and does x+1
+	- Fetch-and-add : returns x, and does x+n
+	- Compare-and-swap : changes x to new if x == value
+- 21st century: As the memory wall emerged, the memory hierarchy and therefore NUMA became common. SMP went from meaning "Symmetric Multiprocessor" to "Shared memory processor". Modern computers are multicore and therefore SMP. Cache-coherent NUMA (ccNUMA); cache attempts to bridge the memory performance gap, but only works for 1 processor at a time.
+
+
+Alternate atomic solutions 1:
+- If more than one copy in seperate CPU caches, invalidate the ones you arent targeted, and then lock access in the memory bank with value in it.
+- Used in Intel family and its compatible competitors (CISC).
+
+Alternate atomic solutions 2:
+- Load linked: LL is instruction that will fetch value to register, and tags the memory bank. Can then be manipulated with entire instruction set.
+- Store conditional: Attempts to write back to memory bank, and returns a fail if someone else altered it in the mean time.
+- Comes from MIPS line of processor designs, more RISC way of using explicit load/store.
+
+Alternate solution 3 (atomic reservoir memory):
+- CPUs access it directly, bypassing their caches, so there are no stale cached copies.
+- The special hardware provides atomic-access support.
+- Programs use special allocation functions to put variables there.
+- Trade-off: accesses are slower because caching is bypassed.
+- comes from the Stanford DASH line of SMP
+
+Atomics in x86_64 assembly:
+- CISC style: large set of complicated operations and multiple addressing modes, some instructions require multiple CPU cycles.
+- Atomic ops in x86 using "lock":
+	- lock incq (%rax) ← Atomically increment nr. at (%rax)
+	- lock addq $14,(%rax) ← Atomically add 14 to nr. at (%rax)
+	- lock xchg %rbx,(%rax) ← Atomically swap %rbx for (%rax
+- Therefore solution #1 of the variants. Grans exclusive access to either cache line, or the whole memory bus if necessary.
+
+Atomic ops in GCC:
+- GCC has built in functions that mirror fetch-and-phi ops, that arent directly part of c/c++ or other language:
+	- \__atomic_test_and_set
+	- \__atomic_fetch_add
+	- \__atomic_compare_exchange
+	- ...and so on
+- Used in C++ atomics, and maybe supported by C.
+
+Difficult part:
+- Atomics are not standardized at CPU architecture/assembly level, and will differ.
+- Atomics are not standardized at OS compiler level either; Functions of gcc are just gcc particular. 
+
+Atomicity in OpenMP:
+- For portability, openMP assumes your architecture and compiler supports some range of atomic instructions that can use these statements:
+- `#pragma omp atomic` for single line operation.
+- `#pragma omp critcal` for multiple lines. 
+- Makes it so we dont have to use lock.
+- After using `#pragma omp parallel` , a  collective of threads is called a "team", and the spawining thread is called a teams "master". `#pragma omp master`. Need to use barrier if other threads should wait after (difference from `#pragma omp single`).
+- `omp_get_max_threads();` return max number of possible threads outside of parallel region, `omp_get_num_threads();` returns how many threads in team.
+![[{A212FC87-B4F9-4A19-B3F0-40A3AAA35FCF}.png]]
+## 22 - OpenMP worksharing directives
+
+
+Partitioning work:
+- Can be done manually based of index:
+- `int tid = omp_get_thread_num();` to get id.
+- `int n_threads = omp_get_num_threads();` to get team number.
+- `for ( int x=tid; x<x_max; x+=n_threads )` round robin.
+- `for ( int x=bottom[tid]; x<top[tid]; x++ )` consecutive partition.
+- A bit of a hassle, can use OpenMP directives instead.
+
+Decomposition modes:
+- Functional: Divide work into subtasks.
+- Data: Dividide domain of work into subtask.
+
+
+Sections:
+- Used for functional decomposition.
+- Implicit barrier at the end of `sections`.
+- Can also use `#pragma omp parallel sections`
+
+```c
+#pragma omp parallel
+{
+	#pragma omp sections
+	{
+		#pragma omp section
+		{ /* Section #1 */ }
+		
+		#pragma omp section
+		{ /* Section #2 */ }
+		
+		#pragma omp section
+		{ /* Section #3 */ }
+		
+	}
+}
+```
+
+
+Clauses:
+- Optional set of terms that can control details of directives.
+- Eg. `num_threads(4)` for parallel directive, and `nowait` for all worksharing directives.
+- `private(x, tid, ...)`: Each thread gets own value of x even if x is defined in the outer scope.
+- `shared(y, pi_array, sum, ...)`: Threads get same value for y, but still need to use atomic.
+- `firstprivate(x)`: same as private but inherets startvalue from outer scope.
+- `reduction(+:pi, ...)`: gives each thread private pi but performs operation in the end. In this case plus.
+- `lastprivate(x)`: Variable receives the last logical iteration’s value.
+
+Loops:
+- Can use `#pragma omp parallel for` , or multiple `#pramga omp for` inside a `#pragma parallel` when you have a loop with a induction variable (i/j).
+
+Single:
+- `#pragma omp single`
+- Comes with a barrier as it is a worksharing directive.
+- Only one thread will execute, usually first arriving.
+
+
+## 23 - Loopscheduling, threads vs. caches
+
+Schedule:
+- clause that the for directive can use to direct how to partition the loop/iteration. `schedule(kind, blocksize)`
+- Blocksize is optional, but decides the minimum amount of iterations to distribute to a thread at a time. Too small blocksize causes unecessary scheduling but greater flexibility, large blocksizes allows for more efficient scheduling/distribution but can limit parallelism if too large.
+- Kind:
+	- Automatic: Default, lets compiler/runtime choose a way to distribute. Good for nested loops / multidim arrays.
+	- Runtime: Will search for shells environment variable "OMP_SCHEDULE" to choose what to use eg. "static, 4", "dynamic, 16" or "guided, 8".
+	- Static: Predetermined partitioning, eg. roundrobin with chosen blocksize.
+	- Dynamic: The next available thread gets next available work. Good pattern for load balancing the work, for web servers, transactional databases and other systems where there is an "infinite" stream of work. Can also be used with finiste streams if wanting load balancing.
+	- Guided: Starts with big blocks abd gradually shrink down to given block size, to attempt making the different threads reach the end barrier at similar times.
+
+
+Timing in OMP:
+- `double start/end = omp_get_wtime(void);`
+- Works like mpi timing.
+
+False sharing: 
+- schedule(static, 1) assigns one iteration at a time, round-robin. With two threads:
+- Several adjacent elements fit in one cache line.
+- A and B write different elements, but need ownership of the same cache line.
+- Ownership repeatedly moves between cores, causing delays. This is false sharing. Delays are almost equal to full cache miss.
+- The calculation can remain correct but slow. Larger contiguous blocks usually reduce the problem
+
+## 24 - Cache coherence
+
+Cache recap:
+- Write-through: immediatly write back to memory from cache after update. Simple, inexpensive but creates memory traffic.
+- Write-back: Delay operations in memory, and continure working with the cached copy. More complex implementation. Must mark dirty bit for modified lines. 
+- Both work fine when dealing with one cpu/cache hierarchy.
+- False sharing can happen with either policy when multiple cores: it concerns multiple cores writing different elements of the same cache line. Write-back does not eliminate the need to coordinate ownership.
+
+
+Cache coherence:
+- The issue of keeping multiple cpu caches up to date with each others modified values.
+- Solution falls into two categories:
+	- Snooping: CPU listens to each others memory traffic via shared branches of the interconnect. Issue with snooping: cost of broadcast operations can be costly if it is a large multilevel structure, and many participants. 
+	- Directory: Maintaining a centralized registry of cache lines and the various states they are in. 
+
+
+Snooping with write-through:
+- CPU2 listens to the interconnect for changes to relevant cache lines, and copies the changes from the interconnect traffic, or when needed from memory depending on implementation protocol.
+
+Snooping with write-back:
+- CPU2 listens to dirty-bit broadcasts from CPU1, and either waits until CPU1 writes back, or requests the updated values from CPU1.
+
+
+Directory:
+- Table to track cache lines.
+- Needs: entry for each memory block we want to track, a few bits to record its state (exclusive or shared, modified, uncached), and a bit vector with a bit for each processor.
+- Directory requires memory: Either fixed part of general system RAM or additional memory bank.
+- Coarse bit vector format: Can divide the cpus into n groups, then we need n bits for modified copies instead of cpuCount bits. Then use a seperate mechanism to figure out the coherence in the n group. 
+![[{2CDA8F22-FC07-49D9-AC74-0A2737BB4088}.png]]
+
+
+
+
+# 25 - Cache optimizations: Loop tiling and vector operations
+
+### Loop tiling
+- Loop tiling changes the order of the calculations so small blocks of data are reused while they are still in cache. The mathematical result stays the same.
+
+Matrix calculation:
+- For large matrices, data may be evicted from cache before it is needed again. Reloading it costs time.
+```c
+// C is initially zero.
+for (int i = 0; i < N; i++)
+    for (int j = 0; j < N; j++)
+        for (int k = 0; k < N; k++)
+            C[i][j] += A[i][k] * B[k][j];
+```
+
+Loop tiling for matrix caluulation:
+- Use the naive algorithm for smaller parts of the matrix.
+- This should be great for cache, as long as the tiles fit
+	- Stage 1: All sections in matrix C receive calculation Ax0 column \* B0x row
+	- Stage 2: All sections in matrix C receive calculation Ax1 column \* B1x row.
+	- Stage 3: All sections in matrix C receive calculation Ax2 column \* B2x row.
+![[{4420F1C0-F4A1-485D-A311-166EA0C63D2E}.png]]![[{ED6234A4-B14F-47A6-9229-F686A2B72D30}.png]]![[{3FA40D42-6401-4D0F-A880-9C716A717FA0}.png]]
+### Vectorization
+
+
+Vector registers:
+- SIMD (Same instruction multiple data).
+- Vector registers can hold more than 1 value at a time, and the cpu can apply the same operation to all of the values.
+- Vector registers get a little architecture specific, so they are really best left to the compiler to generate. 
+- It can fail or be inconistent, so possible to program  Intel vector registers by hand.
+- Could program directly in assembly, but also supported by intrinsics in higher level languages. Intrinsics are special functions the compiler recognizes and translates into particular machine operations.
+
+
+
+
+SSE2:
+- Set of SIMD instructions supported by x86.
+```
+#include <emmintrin.h>
+```
+- `__m128d` holds **two doubles** in 128 bits.
+- Aligned loads/stores require **16-byte-aligned addresses**.
+- Allocate with `_mm_malloc(size, 16)`; release with `_mm_free()`.
+
+Common intrinsics:
+- `_mm_load_pd(ptr)` → load two doubles.
+- `_mm_load_pd1(ptr)` → duplicate one double.
+- `_mm_add_pd(a,b)` → elementwise addition.
+- `_mm_mul_pd(a,b)` → elementwise multiplication.
+- `_mm_store_pd(ptr,v)` → store two doubles.
+
+Matrix multiplication:
+- Vectorize **2×2 tiles** by calculating two adjacent output elements together.
+- Duplicate an `A` value and multiply it by two neighboring `B` values.
+![[{7954A049-EFDC-48ED-8722-478BE04864A6}.png|502]]
+Important conclusions:
+- Tiling improves data reuse; vectorization processes multiple values per instruction.
+- Tiling gave the larger improvement in the lecture example.
+- Floating-point results may differ slightly; compare using a tolerance.
+- Multiple tiling levels can target different cache levels.
+- Optimized libraries such as OpenBLAS and MKL implement these techniques.
+
+
+## 26 - OpenMP tasks
+
+
+Task-based programming:
+- Alternative view of how to express parallelism.
+- Nested parallelism inside two for loops or hidden with a function call is invalid.
+- Task-based programs can be displayed with dependenciy graphs.
+- can use `#pragma omp task { task (); }`
+- can also use `#pragma omp taskwait` to wait for all spawned tasks to finish.
+- You can also make tasks out of things without having a parallel region, but they will just be added to a list and run in sequence. 
+- When there is a live team of threads active, they’ll pick up tasks from the task graph in parallel.
+- A task can create more tasks; and the arguments/return values can infer dependencies. Can also use taskwait directives.
+- Common pattern / use case: problems where the parallelizable work comes out of each nesting level in a recursive function call, like quicksort.
+```c
+#pragma omp parallel
+{
+	#pragma omp single
+	start_the_circus(); // one thread starts the recursive function, which will create 
+						// enough parallel work/tasks
+}
+```
+
+```c
+// calling a function into a task
+#pragma omp task
+some_useful_function ( arg1, arg2, arg3 );
+
+// can also define the function with omp task and then it will be ran as a task
+#pragma omp task
+void some_useful_function ( int arg1, int arg2, int arg3) { … }
+```
+![[{B2691313-59CF-42B6-8AB5-92A84038D660}.png]]
+```c
+#pragma omp parallel
+{
+    #pragma omp single
+    {
+        for (int start = 0; start < 1200; start += 100) {
+            #pragma omp task firstprivate(start)
+            {
+                // Ordinary function with a sequential inner loop.
+                do_something(data + start, 100);
+            }
+        }
+
+        #pragma omp taskwait
+    }
+}
+```
+
+
+
+Quicksort example:
+```c++
+mot_qsort( int64_t *buffer, int64_t lo, int64_t hi ){
+// ...
+
+#pragma omp task
+mot_qsort(buffer, lo, split);
+
+#pragma omp task
+mot_qsort(buffer, split + 1, hi);
+
+// ...
+
+}
+
+#pragma omp parallel
+{
+    #pragma omp single
+    mot_qsort(buffer, 0, count - 1);
+}
+```
+
+
+
+
+
+# 27 - Roofline analysis
+
+![[{7913F028-31BE-4F05-90E6-3B7088719170}.png]]
+![[{08D1E3E2-D327-4A72-BDD4-3A740A776839}.png]]
+
+Amdahls law and speedup:
+- Amdahls law: T(n) = T_s + T_p / n
+- Speedup: S(n) = T_1 / T_n = (T_s + T_p) / (T_s + T_p/n)   ==> 1/f
+
+Gustafsons law and scaled speedup:
+- Gustafson’s law: \(T_1 = T_s + nT_p\)
+- Scaled speedup: \(S = T_1/T_n = (T_s + nT_p)/(T_s + T_p)\)  
+
+Hockneys communication model:
+- T(m) = α + βm = α + m/B
+- Where m is message size, α is fixed startup latency per message, β (seconds/byte) is transfertime per byte, and B is 1/ β.
+- ignores the fact that message latency is affected by the communication library call, the operating system, the microcontroller in the network interface, the condition of the network cable. Also ignores existence of other message on the same network capacity.
+
+
+Popular processor metrics (not necessarly useful):
+- MIPS (Millions of Instructions Per Second).
+- FLOPS (floating-point operations per second).
+- GHz / MHz: would only be useful if program speeds were proportional to clock rate.
+- Core-count, also different types of cores on the same chip.
+
+Problems with benchmarks:
+- Only really measuring the performance and speed of that particular benchmark.
+- In order to estimate how fast your particular program can run on a given computer, it’s helpful to analyze what kind of work the code does most of.
+
+Data movement and opertions:
+- A programs work can be usefully divided into:
+	- The parts that move numbers in and out of the processor (load store).
+	- The parts that combine numbers in the processors (operations).
+
+
+Roofline model:
+- Performance memory = Memory Bandwidth \* Arithmetic intensity (I)
+- \[Flops / second] = \[Bytes / second] \* \[Flops / byte]
+- I_ridge = Performance Limit / Memory bandwidth
+![[{1FFAC0AA-F9AB-4882-96C2-999F4640AC7A}.png|473]]
+![[{A33974AC-8373-4E4F-844E-01D401EC566F}.png]]
+
+
+
+
+
+
+# 28 - Application types
+
+
+7 computation classes (Seven dwarves of Berkeley From the berkely report):
+- Dense linear algebra.
+- Sparse linear algebra.
+- Structured grids.
+- Unstructured grids.
+- N-Body problems.
+- Monte carlo methods.
+- Spectral methods.
+
+Usefulness:
+- Using a program of type n-dwarf on a computer X, we know whether similar applications can be adapted well for the computer.
+
+Dense linear algebra:
+- Typically large/repeated matrix/vector calculations, where tthe operator often causes many instructions per element, such as matric multiplication (dot product).
+- Use cases: Quantum mechanics, Eigenvalue problems, data analytics (dimensionality reduction).
+![[{C3F048AC-9986-4874-8352-486DA7B4166B}.png]]
+Sparse linear algebra:
+- Similar to dense linear algebra, however many of the elements in matri are 0. 
+- This makes it more useful to turn it into a list of non-zero indices (CSR: Compressed Sparse Row).
+- More likely to be memory bound as operations have less work available per element.
+- Use cases: Physics of everyday things, inhomogeneous systems of linear equations, search engines, social networks, machine learning.
+![[{7DD8562F-303D-4859-A165-3F039EB998FB}.png]]
+
+Structured grids:
+- Similar to the advection equation problems.
+- Dividing the problem into equally sized pieces, where the near neighbour points affect eachother.
+- Data structures typically 2D, 3D, 4D, ... arrays.
+- Application areas and performance characteristics are similar to sparse linear algebra.
+
+Unstructured grids:
+- Same as structured grids just without the assumption that the neighbours are evenly spaced.
+
+N-body problems:
+- Problems consist of a list of coordinates for things that push eachother around. 
+- If every obdy can affect eachother, we get N\*(N-1) / 2 pairs
+
+
+Monte carlo methods:
+- Calculations that approach a solution by accumulating random numbers.
+- Dice, pi approximation and so on.
+- Well suited for parallel computation as each random iteration is independent.
+- Challenges: Hard to source random numbers.
+
+Spectral methods:
+- Most popularly used for the Fast Fourier Transforms (FFT), also laplace and wavelet.
+- Our familiar difference/volume/element methods develop values in neighbor points through combining them incrementally:
+![[{308ACB6A-4C4E-4B0C-AED1-1BB365AF5C51}.png]]
+![[{217035F4-4E5D-4DAA-8891-B0B7C7F6C883}.png]]
+
+
+# 29 - Loose ends
+
+### Simultaneous MultiThreading (SMT)
+
+- Lets one physical CPU core execute instructions from multiple threads during the same clock cycle.
+- Each thread has its own architectural state, such as its instruction pointer and registers, while sharing the core’s execution resources.
+- The operating system sees each hardware thread as a logical processor. With two-way SMT, 4 physical cores expose 8 logical processors.
+- The goal is to fill unused execution capacity. If one thread cannot use all available resources, instructions from another thread can use the remaining capacity.
+- SMT can also keep a core busy when one thread stalls, provided the other thread has ready instructions and available resources.
+
+
+### Superlinear speedup
+
+- When S(p) > p happens, we call it superlinear Speedup.
+- We expect S(p) = p at best, because of overhead.
+- This happens, when more of the total domain fits into lower level memory in the hierarchy, such that operations involving load/store become faster more often. When using p processes in n cores, we get n times the amount of cache L1. 
+![[{60AEE2F1-7BC2-455E-80B6-738BA0416B1A}.png]]
+### Load balancing
+
+- Strategies to mitigate unbalanced workloads:
+	- Static: Embed the partitioning of the problem directly in the source code.
+	- Semi-static: Examine the workload when the program starts, divide it then, and run with the inital partitioning until finished. 
+	- Dynamic: Adapt to the workload by shifting work around between participants during program execution.
+
+Recursive orthogonal bisection (Semi-static):
+- Start by finding 50% mark of cells with work/relevance along one axis.
+- Repeat until you have the number of equal weighted sections you want (2^n sections where n is the number of iterations you split the domain in half).
+
+Master/worker pattern (dynamic technique):
+- One thread becomes the master, rest of threads are workers.
+- Then the master either assigns threads tasks or they take tasks from a queue, and inform the master. 
+
+Work stealing (dynamic technique):
+- Similar to master/worker.
+- Each participant has own queue of tasks it has been assigned.
+- Other unemployed workes can reassign or take tasks from neighbours.
+- Each participant is both a "master" and a worker to its close neighbours.
+- Pro: Scales well. Cons: If the work is very unbalanced, it can take a while to even out. 
+
+
+### Hybrid programming
+
+- Combining multiple parallel programming models.
+- For example using MPI to communicate between several multicore SMP systems. Then we can have several cores either running pthreads or OpenMP. Inside each SMP system we can also have one or more GPUs running CUDA kernels.
+
+Example:
+- 4 nodes with 2 CPU sockets with 8 cores on each can run:
+	- 64 MPI ranks.
+	- 4 MPI ranks with 16 threads in each rank.
+	- 8 MPI ranks with 8 threads in each rank.
+	- 32 MPI ranks with 2 threads in each....
+- Best combination depends on how the program uses memory.
+- When using threads inside a MPI rank. you can:
+	- Make 1 thread handle communication (usually the best choice).
+	- Let all threads make MPI calls, even though some MPI calls arent thread-safe.
+	- Let all the threads use MPI, but enforce mutual exclusion with locks.
+
+Multiple GPUs:
+- Communication:
+	- 1 process that controls all GPUs-
+	- 1 process per GPU, and then each process talk via MPI.
+	- With the right kind of GPU you can get them to talk without involving hosting processes.
+	- With the right kind of MPI, you can send and recv messages directly in device memory.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
