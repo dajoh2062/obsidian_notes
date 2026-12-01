@@ -6,7 +6,7 @@
       {
         "id": "f611c12eddd99ebe",
         "type": "tabs",
-        "dimension": 46.51162790697674,
+        "dimension": 39.082687338501295,
         "children": [
           {
             "id": "4d39561fea708158",
@@ -56,7 +56,7 @@
       {
         "id": "7619834588e213da",
         "type": "tabs",
-        "dimension": 53.48837209302325,
+        "dimension": 60.91731266149871,
         "children": [
           {
             "id": "714c3d3ad3eef382",
@@ -86,7 +86,8 @@
               "title": "Theory"
             }
           }
-        ]
+        ],
+        "currentTab": 1
       }
     ],
     "direction": "vertical"
@@ -254,13 +255,13 @@
       "bases:Create new base": false
     }
   },
-  "active": "714c3d3ad3eef382",
+  "active": "1d995520157b3909",
   "lastOpenFiles": [
-    "Parallel_Notes/Exam Notes.md",
     "Parallel_Notes/Theory.md",
+    "Parallel_Notes/Examcode.md",
+    "Parallel_Notes/Exam Notes.md",
     "Parallel_Notes/Exams.md",
     "Parallel_Notes/TDT4200 Notes.md",
-    "Parallel_Notes/Examcode.md",
     "Parallel_Notes/Code.md",
     "Low_level_Notes/Shortform notes.md",
     "Low_level_Notes/Summary TDT4258.md",

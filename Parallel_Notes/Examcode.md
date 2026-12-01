@@ -504,7 +504,15 @@ int main(int argc, char **argv)
 }
 ```
 
+```c
+// Offset
+MPI_Offset offset = (MPI_Offset)rank * sizeof(int);
+MPI_File_write_at_all(file, offset, &rank, 1, MPI_INT, MPI_STATUS_IGNORE);
 
+// View
+MPI_File_set_view(file, 0, MPI_INT, MPI_INT, "native", MPI_INFO_NULL);
+MPI_File_write_at_all(file, rank, &rank, 1, MPI_INT, MPI_STATUS_IGNORE);
+```
 ## Pthreads
 
 Setup:
@@ -601,8 +609,175 @@ pthread_mutex_unlock(&lock);
 
 ## OpenMP
 
+Usage:
+- `#include <omp.h>`
+- `-fopenmp` compile flag
 
+
+Mutex:
+```c
+omp_lock_t lock; // should be global
+
+omp_init_lock ( &lock ); // called before parallel  region
+
+omp_set_lock ( &lock ); // called before critical section
+omp_unset_lock ( &lock ); //called after critial code.
+
+omp_destroy_lock ( &lock ); // called after parallel section
+```
+
+
+Barrier:
+```c
+#pragma omp barrier
+
+// dont need after work directives as they have implicit barriers
+```
+
+
+Other common OpenMP directives:
+- `#pragma omp parallel` parallel basic block.
+- `#pragma omp for` divides for loop iterations among threads.
+- `#pragma omp parallel for` Combines the above: starts a parallel region and divides the loop among its threads.
+- `#pragma omp single` One thread executes the block; the others skip it.
+- `#pragma omp critical` Allows only one thread at a time into the protected block. Every thread that reaches it gets a turn.
+- `#pragma omp atomic` Protects a supported operation on one memory location, such as counter++.
+- `#pragma omp master`, doesnt come with barrier
+
+Thread information
+-  `omp_get_max_threads();` return max number of possible threads outside of parallel region, 
+- `omp_get_num_threads();` returns how many threads in team.
+- `int tid = omp_get_thread_num();` to get id.
+
+Sections:
+- Can also use `#pragma omp parallel sections`
+
+```c
+#pragma omp parallel
+{
+	#pragma omp sections
+	{
+		#pragma omp section
+		{ /* Section #1 */ }
+		
+		#pragma omp section
+		{ /* Section #2 */ }
+		
+		#pragma omp section
+		{ /* Section #3 */ }
+		
+	}
+}
+```
+
+Schedule:
+- clause that the for directive can use to direct how to partition the loop/iteration. `schedule(kind, blocksize)`
+- Blocksize is optional, but decides the minimum amount of iterations to distribute to a thread at a time. Too small blocksize causes unecessary scheduling but greater flexibility, large blocksizes allows for more efficient scheduling/distribution but can limit parallelism if too large.
+- Kind:
+	- Automatic: Default, lets compiler/runtime choose a way to distribute. Good for nested loops / multidim arrays.
+	- Runtime: Will search for shells environment variable "OMP_SCHEDULE" to choose what to use eg. "static, 4", "dynamic, 16" or "guided, 8".
+	- Static: Predetermined partitioning, eg. roundrobin with chosen blocksize.
+	- Dynamic: The next available thread gets next available work. Good pattern for load balancing the work, for web servers, transactional databases and other systems where there is an "infinite" stream of work. Can also be used with finiste streams if wanting load balancing.
+	- Guided: Starts with big blocks abd gradually shrink down to given block size, to attempt making the different threads reach the end barrier at similar times.
+
+Timing in OMP:
+- `double start/end = omp_get_wtime(void);`
+- Works like mpi timing.
+
+
+Tasks:
+- can use `#pragma omp task { task (); }`
+- can also use `#pragma omp taskwait` to wait for all spawned tasks to finish.
+
+```c
+#pragma omp parallel
+{
+	#pragma omp single
+	start_the_circus(); // one thread starts the recursive function, which will create enough parallel work/tasks
+}
+```
+
+```c
+// calling a function into a task
+#pragma omp task
+some_useful_function ( arg1, arg2, arg3 );
+
+// can also define the function with omp task and then it will be ran as a task
+#pragma omp task
+void some_useful_function ( int arg1, int arg2, int arg3) { … }
+```
+
+```c
+#pragma omp parallel
+{
+    #pragma omp single
+    {
+        for (int start = 0; start < 1200; start += 100) {
+            #pragma omp task firstprivate(start)
+            {
+                // Ordinary function with a sequential inner loop.
+                do_something(data + start, 100);
+            }
+        }
+
+        #pragma omp taskwait
+    }
+}
+```
 
 
 ## CUDA
+
+Example function and call:
+```c++
+#include <cuda_runtime.h>
+#include <stdio.h>
+
+__global__ void hello()
+{
+    printf("Block (%u, %u, %u), thread (%u, %u, %u)\n",
+           blockIdx.x, blockIdx.y, blockIdx.z,
+           threadIdx.x, threadIdx.y, threadIdx.z);
+}
+
+int main()
+{
+    dim3 grid(2, 2, 2);   // 2 × 2 × 2 blocks in the grid
+    dim3 block(2, 2, 2);  // 2 × 2 × 2 threads in each block
+
+    hello<<<grid, block>>>();
+    cudaDeviceSynchronize();  // Wait for the GPU before exiting
+    return 0;
+}
+```
+
+```c++
+#include <cooperative_groups.h>
+#include <cuda_runtime.h>
+#include <stdio.h>
+
+namespace cg = cooperative_groups;
+
+__global__ void add_values()
+{
+    cg::thread_block group = cg::this_thread_block();
+    int id = group.thread_rank();
+
+    __shared__ int values[4];
+    values[id] = id + 1;
+
+    group.sync();  // Wait for all four threads to finish writing
+
+    if (id == 0) {
+        printf("Sum = %d\n", values[0] + values[1] + values[2] + values[3]);
+    }
+}
+
+int main()
+{
+    add_values<<<1, 4>>>();
+    cudaDeviceSynchronize();
+    return 0;
+}
+```
 
