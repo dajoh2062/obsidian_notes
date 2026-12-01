@@ -1857,6 +1857,620 @@ Multiple GPUs:
 
 
 
+ 
+
+# 30 - GPU and U part 1
+
+
+
+### GPU history
+
+1992 – Early Graphics Hardware:
+- Graphics cards were mainly display adapters that stored and displayed images.
+- The CPU performed all rendering, making graphics processing slow.
+- SGI introduced OpenGL in 1992, a standard for graphics programming.
+
+1996 – Hardware-Accelerated Graphics:
+- The 3dfx Voodoo graphics card introduced hardware-accelerated 3D rendering.
+- Graphics cards took over drawing tasks, freeing the CPU for other work.
+- Games like Quake helped drive GPU development.
+
+1995–2003 – Fixed-Function Graphics:
+- GPUs became faster and supported better textures, resolutions, polygons, and lighting.
+- Rendering was mostly fixed-function, meaning developers had limited control.
+
+2001–2005 – Programmable GPUs:
+- 2001: NVIDIA GeForce 3 introduced programmable vertex and pixel shaders.
+- Shaders allowed developers to customize graphics calculations.
+- Early shaders had strict instruction limits and initially no loops.
+- 2002–2005: Shaders became more flexible, including support for loops.
+
+2005–2006 – General-Purpose GPU Computing (GPGPU):
+- Developers realized GPUs could process non-graphics data using shaders.
+- GPUs could perform many independent calculations in parallel.
+- This enabled faster scientific simulations and image processing.
+- 2006: GPUs evolved into general-purpose, throughput-oriented processors.
+
+2007–Today – Modern GPUs:
+- GPU programming APIs emerged, including CUDA, OpenCL, Vulkan, ROCm, and SYCL.
+- GPUs gained more processing power, memory, and specialized hardware.
+- GPUs became important for scientific computing and AI, not just graphics.
+- Performance increased significantly, but so did power consumption.
+
+Key Takeaway:
+- Display adapter → Hardware acceleration → Programmable shaders → General-purpose GPU.
+- GPUs evolved from displaying images to performing massive parallel computations.
+- The need for flexible graphics programming eventually enabled modern GPU computing.
+
+
+### GPU vs CPU
+
+CPU example specs (AMD ryzen 9 9950x):
+- 16 cores, 32 threads.
+- Power usage: 197w. 
+- 16 visible registers per thread. 
+
+GPU example specs (Nvidia RTX 5090):
+- 21760 "cores".
+- Power usage 314W.
+- Divided into 170 SMs (streaming multiprocessors).
+- The SMs contain each (4 partitions with 32 cores) 128  Cuda cores / 32-bit floating point units.
+- About 512 registers per cuda core (average), 16384 per partition, or 65536 per SM. 
+- 2048 threads per sm, 32  registers per thread.  16 threads per core, 16 warps per partition.
+- 4 warps per sm, switch every cycle.
+
+GPU memory system:
+- GPU has shared L2 cache.
+- Each SM has its own L1 cache and seperate instruction cache.
+- VRAM: Bandwidth optimized GDDR. Latency is bad and 1000s of threads trying to access all the time. Solution: Fast and often context switching.
+![[Screenshot 2026-11-09 at 12.11.58.png]]
+Similarities CPU / GPU:
+- Superscalar architecture.
+- General purpose processor cores.
+- Out-of-order execution.
+
+Main differences:
+- GPU has way more cores, but less flexible.
+- GPU has more threads per functional unit (upto 2048 per SM, 16 per cuda core). 
+- Different functional units: Low precision matrix, Special functions unit, Ray tracing acceleration, Rasterisation Texture Unit.
+
+
+### GPU architecture
+
+Warps:
+- Each induvidual thread is executed in order.
+- Threads are executed in groups of 32, with the same instructions. This makes it only need one decode for 32 threads.
+- Reliable restriction, with advantages.
+- Subclass of SIMD / vector architecure (Flynns taxonomy), called Single Instruction Multiple Threads (SIMT).
+- Thread divergence: All threads in a warp must participate in the same branch path, for example in loops or if statements. Doesnt have to execute instruction, but cant do anything else either. 
+
+Avoiding thread divergence:
+- Avoid long if/else statements where threads are likely to choose different paths.
+- Avoid loops with highly variable number of iterations.
+- Branches often can be replaced with math.
+- Rewriting multiple nested loops as a single loop.
+- Moving as much code as possible out of loops / statements. 
+
+Context switching:
+- Why: Slow memory and fast switching (many registers and threads/warps). Allows us to hide memory latency.
+- Done each cycle, 4 new warps per SM (1 per partition). Therefor, upto 1 thread per Cuda core.
+- Each sm can have upto 2048 threads/ 64 warps saved in registers
+- Many available warps to choose from keeps throughput high.
+
+![[Screenshot 2026-11-09 at 13.10.06.png]]
+
+# 31 - GPU and U part 2
+
+
+Occupancy:
+- Useful execution slots / total execution slots.
+
+SM hardware limits:
+- Typically 1024-2048 active threads (32-64 active warps).
+- Usually 65536 registers.
+- Usually need more threads than this.
+
+Thread hierarchy:
+- Grid: Three dimentional grid, gridDim.x, gridDim.y and gridDim.z.
+- For example one thread per pixel in an image.
+- Block: Chunk of the grid that can fit within an SM; blockDim.x, blockDim.y and blockDim.z.
+- Blocks should be dimentioned so that they contain multiples of 32 threads (n warps).
+- Blocks should also be dimentioned so that the fit as many warps as possible on the SM. 
+- For example: A sm that supports 48 warps, can have 4 block with 12 warps each (384 threads).
+- Block queue: Queue of block created after kernel is lauched. Blocks run until all threads/warps within are finished.
+
+![[Screenshot 2026-11-09 at 13.31.46.png]]
+![[Screenshot 2026-11-09 at 13.31.37.png]]
+
+Thread interaction:
+- Within same warp: cheap.
+- Within same block: Easy, shared memory. Allows for some cool features.
+- `_syncthreads();`: Barrier for all threads/warps in block.
+- You can and should not try to synchronize threads across blocks, lauch multiple kernels instead.
+- Atomics: Only mechanism for avoiding race conditions is atomic instructions.
+
+```c++
+int atomicAdd(int* address, int val);
+int atomicSub(int* address, int val);
+int atomicExch(int* address, int val);
+int atomicMin(int* address, int val);
+int atomicMax(int* address, int val);
+unsigned int atomicInc(..);
+unsigned int atomicDec(..);
+int atomicCAS(int* address, int compare, int val);
+int atomicAnd(int* address, int val);
+int atomicOr(int* address, int val);
+int atomicXor(int* address, int val);
+```
+
+Shared memory:
+- Each SM has its own L1 Cache (upto 100 KB).
+- `__shared__ int blockBuffer[20];` creates array of 20 integers in shared memory in the same SM.
+- Can be accessed within the block.
+
+### Programming the GPU
+
+
+
+```C++
+#include <stdio.h>
+
+// Host: CPU
+# __host__ void cpuFunction();
+
+// Device: GPU
+# __device__ void doSomething();
+# __global__ mainKernel(); 
+
+# Host and device functions cannot call eachother
+
+
+// global marks a kernel to be run on gpu. 
+__global__ void runMeOnGPU() {
+	// print threads x coordinate within block. this block is 32*1*1 dim
+	printf("I'm thread %i!\n", threadIdx.x);
+}
+
+int main() {
+	// calls kernel function with 1 block of 32 threads (1warp)
+	runMeOnGPU<<<1, 32>>>();
+	
+	// This makes the CPU wait until previously submitted GPU work has finished.
+	cudaDeviceSynchronize();
+	return 0;
+}
+```
+
+```c++
+
+// kernel function that sets each element of an array to 0, 
+// using one thread per element
+_global__ void setToZero(int* array, int length) {
+	int arrayIndex = blockIdx.x * blockDim.x + threadIdx.x;
+	if(arrayIndex < length) {
+		array[arrayIndex] = 0;
+	}
+}
+
+int main() {
+	// array in c++
+	std::vector<int> numbers = {1, 5, 3, 7, 4};
+	// pointer to integer
+	int* device_array = nullptr;
+	// size of "numbers" in bytes
+	int arraySizeBytes = sizeof(int) * numbers.size();
+	
+	// Allocate memory in VRAM, 20 bytes with address saved in "device_array"
+	cudaMalloc(&device_array, arraySizeBytes);
+	
+	// copy from cpu to gpu (destination address, source data, number of bytes
+	// to copy, direction of copy)
+	cudaMemcpy(device_array, numbers.data(), arraySizeBytes,cudaMemcpyHostToDevice);
+	
+	// call kernel functions with 5 blocks * 32 threads to do the array manipulation
+	// unecessary as only 5 threads (1 block with 27 unactive) is needed 
+	setToZero<<<numbers.size(), 32>>>(device_array, numbers.size());
+	
+	// wait for gpu to finished recently called work
+	cudaDeviceSynchronize();
+	
+	// free pointer on device
+	cudaFree(device_array);
+}
+```
+
+# 32 Cooperative Organization
+
+More SM limits (blackwell):
+- Limit 1: Max threads per block: 1024.
+- Limit 2: Max number of blocks per SM: 24.
+- Limit 3: Max number of warps per SM: 48 (1536 threads).
+- Limit 4: Number of registers per thread max 255, (typically 32).
+- Limit 5: Available shared memory: up to 100KB.
+- Limit 6: Register requirements per warp limits how many warps that fit into a SM.
+- Limit 7: Blocks cannot be partially loaded into a SM.
+- Limit 8: Shared memory required by each blocks can also limit amount of blocks per SM.
+
+Block size tradeoffs:
+- Larger blocks: More cooperative ability between threads, better reuse of shared memory.
+- Smaller blocks: Less waiting for all warps in block to finish, may but not always improve occupancy by allowing more warps to to fit in execution.
+
+Block size:
+- Even a small increase in block size or shared memory requirements can halve active warp count and therefore also performance. 
+- Nvidia has tools available to help find the optimal block dimentions based on kernel.
+
+
+Cooperative groups:
+- Partitions threads in blocks and warps and partitions them into groups that can work together.
+- Most collaboration stems from communication between threads in the same warp being cheap.
+
+```c++
+#include <cooperative_groups.h>
+
+// Not required, but recommended
+namespace cg = cooperative_groups;
+
+
+```
+
+Cooperative group types:
+- Coalsced group: the threads in the current warp, that are currently executing.
+- Block group: a group with all threads in the current block.
+- Grid group: A group of all threads in a grid.
+- Cluster group: Union of multiple thread blocks, unavailable to consumers. 
+
+Coalsced group example:
+```cpp
+__global__ void kernel() {
+	if(threadIdx.x < 12) {
+		return;
+	}
+	// 20 active threads in the warp
+	cg::coalesced_group warp = cg::coalesced_threads();
+	
+	// printing thread id and total threads in coalesced_group
+	printf(“Thread %i/%i\n”, warp.thread_rank(), warp.num_threads());
+}
+int main() {
+	kernel<<<1, 32>>>();
+	cudaDeviceSynchronize();
+	return 0;
+}
+
+```
+
+Block Group Example:
+```cpp
+__global__ void kernel() {
+	// create block group
+	cg::thread_block block = cg::this_thread_block();
+	
+	// thread rank here is 0-255, and num threads is 256
+	printf(“Thread %i/%i\n”, block.thread_rank(),block.num_threads());
+	block.sync();
+}
+int main() {
+	kernel<<<1, 256>>>();
+	cudaDeviceSynchronize();
+	return 0;
+}
+```
+
+Grid group example:
+
+```cpp
+__global__ void kernel() {
+
+	cg::grid_group grid = cg::this_grid();
+	
+	// here rank is between 0 and 5119, and num threads is 5120
+	printf(“Thread %i/%i\n”, grid.thread_rank(),grid.num_threads());
+}
+// Restrictions
+// - Must be able to run all blocks at the same time in gpu
+// - Must use special function call syntax, not regular <<>>
+
+int main() {
+	// launches cooperative kernel (function, grid dimentions, block dimentions, no
+	// kernel arguments)
+	cudaLaunchCooperativeKernel(kernel, {20, 1, 1},{256, 1, 1}, nullptr);
+	
+	cudaDeviceSynchronize();
+	return 0;
+} 
+```
+
+Cooperative groups:
+- num_threads() and thread_rank() are thin abstractions over threadIdx, blockDim, blockIdx, and gridDim.
+- Advantages of groups: group partitioning, selective synchronization and somewhat simplified warp communication.
+- Must contain thread count that is power of 2.
+- Members of groups do not change.
+- Need groups to sync in branch.
+
+Group partitioning:
+- Make smaller subgroups from groups.
+```cpp
+cg::thread_block block = cg::this_thread_block();
+
+// Use if size known at compile time:
+cg::thread_block_tile<8> tile8 = cg::tiled_partition<8>(block);
+
+// Use if size unknown at compile time:
+cg::thread_group tile8_dynamic = cg::tiled_partition(block, 8)
+
+
+// Each thread performs some work
+tile8.sync();
+
+```
+
+Warp partitioning:
+
+```cpp
+
+cg::coalesced_group warp = cg::coalesced_threads();
+
+// Use if partition count known at compile time:
+int label = threadIdx.x % 8;
+cg::coalesced_group<8, int> part = cg::labeled_partition<int>(warp, label);
+
+// Use if partition count unknown at compile time:
+cg::coalesced_group<int> part_dynamic= cg::labeled_partition(warp, label);
+
+// binary_partition: use if you only need to split in 2 using a
+boolean predicate
+
+```
+
+
+
+# 33 - Shuffle shenanigans 
+
+## Performance pitfalls:
+
+### Memory 
+
+Memory (coalesced memory reads):
+- Cache lines in GPU: usually 128 bytes per line (32 threads 4 bytes each).
+- Memory allocated with cudaMalloc() is always aligned so byte 0 is the start of a cache line.
+- If needing a single byte from VRAM, the 128 byte region is loaded into L2/L1 cache.
+- Coalesced memory reads: Threads read sequential memory so that we require less fetched cache lines, better bandwidth utilization and more optimized cache use. 
+
+
+Good cache use:
+![[{EE2B55A2-FE68-48BC-80E1-F5421947CDFD}.png]]
+Bad cache use:
+![[{8B401431-3094-430B-ACEE-1500018A9BA9}.png]]
+
+Example: 
+- Answer is 2 - 1 - 2
+![[{B4D96804-DE0B-4A30-8F44-22BA44CCE52A}.png]]
+
+Memory (atomic write contention):
+- When multiple threads are working with the same atomic variable, their operations become serialized. 
+- Solution: Do seperate calculations then a single thread do the atomic operation (reduction).
+
+
+Struct of arrays:
+- Instead of storing each struct sequentially in memory in an array, store an array of each struct property, for better read sequences.
+
+![[{2B6545ED-F97A-4647-ACCD-D13E568F29EC}.png]]
+![[{F0886535-9A2F-4F69-9D7A-2F5CC257E6AF}.png]]
+
+Shared memory:
+- User managed L1 cache.
+- 100x faster than VRAM.
+- Can be used for inter-block communication.
+- Use for: Storing data you will reuse many times, and exchanging values between warps in a block.
+
+![[{097DB1C4-DE38-44BA-B985-D625B88F8253}.png]]
+
+
+
+Memory tips:
+- Vectorized loads: If struct/datatype is exactly 4, 8 or 16 bytes, the memory system guarantees your data is loaded in one operation. So if your struct is 4 floats and you need all 4 properties per struct, you dont need struct of arrays.
+- Using smaller data types: Less data to through the memory system reduces load on it, eg. short instead of int.
+
+
+
+
+### Suboptimal launch parameters
+- If you have to few blocks some SMs get no work.
+- Blocks that are too large can make register, thread limits or shared-memory limits prevent enough blocks to fit on sm. Can leave thread slots unused.
+- Blocks that are too small (less than 32 threads, or not multiple of 32), can make a lot of unactive threads/lanes. Can also hit the max blocks/SM residence limit before the threads in SM are full.
+
+
+### Thread divergence
+- This happens when threads inside the same warp take different execution paths, such as loops or if statements. 
+- This leads to a lot of waiting / inactive threads as they have to follow the same instruction path. 
+- Solution: Try to arrange warps so that each thread in a warp perform the same work/path.
+### Register spilling 
+- Temporarily write som register values to memory.
+- Upside: More threads can run simultaneously.
+- Downside: More memory transactions.
+- The compiler will spill registers when it believes it will improve overall performance.
+- How to resolve: Consider recomputing values if doing so is cheaper than memory fetch. Also can cut fields from structs that are not realted to the kernel.
+
+### PCIe bandwidth
+- PCIe is bus for moving data between RAM and VRAM (cpu / gpu).
+- Very slow compared to other memory buses.
+- Avoid passing to much data back and forth.
+![[{5A5260CF-6DD2-409D-8B6B-E8CF4900E8F3}.png]]
+
+
+### Misc performance pitfalls:
+- Dont use double (8 bytes), use float (4 bytes) instead.
+- All double operations are emulated in software on most cards, only supported in hardware on enterprise GPUs.
+
+
+Profiling
+- Measure how the GPU kernels run to track occupancy, memory access, divergence, spilling and more.
+- Can use NVIDIA Nsight systems to track application timeline, and NVIDIA Nsight compute to track induvidual kernels.
+
+
+
+# 34 - Shuffle shenanigans part 2
+
+Collective instructions.
+
+### Shuffle 
+
+Shuffle shenanigans:
+- Exchanges of values within a single warp.
+- Each thread provides one value.
+- Each thread reads a value provied by one of the threads.
+- Threads must be in same block.
+- They must also be in same warp or cooperative group with max 32 threads.
+- Cheap instruction (1 cycle).
+
+```c++
+T __shfl_sync(unsigned mask, T var, int srcLane);
+
+// mask is 32 bit hex mask of what lanes participating. Eg. 0xFFFFFFFF or FULL_MASK for all threads.
+
+// var is the calling threads contribution.
+
+// which lanes contribution this thread wants
+
+
+// --- Four variants ---
+
+//Read from any thread (index specified by srcLane):
+T __shfl_sync(unsigned mask, T var, int srcLane);
+
+//Read from thread (laneid – delta):
+T __shfl_up_sync(unsigned mask, T var, unsigned int delta);
+
+//Read from thread (laneid + delta):
+T __shfl_down_sync(unsigned mask, T var, unsigned int delta);
+
+//Read from thread (laneid XOR laneMask):
+T __shfl_xor_sync(unsigned mask, T var, int laneMask);
+
+```
+
+Shuffle instructions with lanemask = 16, 8, 4, 2 ,1:
+![[{0E041D4D-C1EA-494C-AF7F-A81D268A76FB} 1.png]]
+![[{3AE9BA68-7FEF-45C0-B58D-F72D4B1AE220}.png]]
+Sum off all threads value in a warp, sum in each thread:
+![[{610B516A-7923-405B-9219-ACC8CA062275}.png]]
+
+Barriers:
+- `__syncwarp()` syncs threads within one warp.
+- `__syncthreads()` sync all threads in one block.
+
+
+Shuffle misc:
+- If the mask says a thread will call that shuffle, it must call it either in same or different branch.
+- If a thread executes shuffle but not in the mask, the results are undefined.
+
+
+
+### Shuffle applications
+
+Warp-level reductions:
+
+Broadcasting:
+![[{BBA94FBD-0B90-416B-B249-EB4348A93462}.png]]
+Bandwidth saving:
+![[{9C9C01E3-C12C-4631-BAEC-4BBA7C90AB1C}.png]]
+![[{B468F9CC-0BD1-4DED-AE12-68BB7E0D3F76}.png]]
+
+Broadcast + bandwidth saving:
+![[{F6BC8559-B3DB-4D5C-8610-51A892A7B1C5}.png]] 
+
+
+### Warp voting
+
+![[{0D6C8522-4FC6-478F-9CA0-78A53726B152}.png]]
+
+### Warp voting example use cases 
+![[{F5C15E0F-A27F-427B-BE7C-5A181AD974B1}.png]]
+![[{F6AE56C8-98DC-4EB2-921C-5030446C76E5}.png]]
+### Warp reductions
+- Reduction support in hardware, added in RTX 3000 series cards.
+- Integers only, if float use XOR reduction mode from before.
+
+![[{41FCA0D1-04F8-4BE7-B8D8-24D56904C354}.png]]
+
+### Thread cooperation:
+![[{987BE944-18B0-48CA-BAB4-3AF71DFECF33}.png]]
+
+### Cuda built in types:
+
+- Also supports 16-bit float, half precision.
+```c++
+#include <cuda_fp16.h>
+
+__half x = __float2half(1.5f); // Convert float to half
+float y = __half2float(x);    // Convert back to float
+
+// Pack two floats into each half2.
+__half2 a = __floats2half2_rn(1.0f, 2.0f);
+__half2 b = __floats2half2_rn(10.0f, 20.0f);
+
+// Add corresponding components.
+__half2 c = __hadd2(a, b);
+
+// Convert the result to two ordinary floats.
+float2 result = __half22float2(c);
+
+// result.x == 11.0f
+// result.y == 22.0f
+```
+![[{FDE73759-6D2F-4B80-9641-5387BE5C2839}.png]]
+```c++
+float3 position = make_float3(1.5f, 2.0f, 7.0f);
+
+position.x;  // 1.5
+position.y;  // 2.0
+position.z;  // 7.0
+```
+
+
+### Misc Functions:
+- Either very efficient of hardware implemented.
+```c++
+// Compute the sum of absolute differences: |x – y| + z
+unsigned int __sad(int x, int y, int z);
+
+
+// Compute the average of two integers
+// Guaranteed to not overflow
+unsigned int __uhadd(unsigned int x, unsigned int y);
+
+// --float--
+
+// The remainder of a/b
+float remainder(float a, float b);
+
+// Computes sqrt(a*a + b*b + c*c)
+float norm3df(float a, float b, float c);
+
+// Calculate a x y + z
+// Useful because it only rounds at the end
+float ___fmaf_rz(float a, float y, float z);
+
+
+
+// --- bit ops ---
+
+// Find the index with the first bit set to 1
+int __ffs(int x);
+
+
+// Count leading zeroes (starting from the least significant bit)
+int __clz(int x);
+
+
+// Find the position of the {offset}th bit set to 1
+// Counting starts at index base
+unsigned int __fns(unsigned int x, unsigned int base, int offset);
+
+```
+
+
+
 
 
 
