@@ -1,5 +1,290 @@
 
 
+## 2025
+
+### 1
+Factor of 3
+
+### 2
+
+All true
+
+### 3
+
+Pipelining reduces the clocks per instructions (CPI), hence execution time is also reduced
+
+### 4
+
+Write through
+
+### 5
+
+Pipelined
+
+### 6
+All true
+
+### 7
+Analytical modelling
+
+### 8
+
+All true
+
+### 9
+
+A biased profiler can NOT use statistical sampling to be more accurate.
+
+
+
+### 10
+
+Commit
+
+
+
+
+### 11
+
+a:
+I3 has a true dependency to I1
+
+I3 has a true dependency to I2
+
+I4 as a true dependency to I3
+
+I4 has a true dependency to I1
+
+I5 has a true dependency to I4
+
+I5 has a true dependency to I3
+
+I4 has a output dependency to I2
+
+I4 has a anti dependency to I3
+
+I4 has a anti dependency to I1
+
+I2 has a anti dependency to I1
+
+
+b:
+I3 has a true dependency to I1
+
+I3 has a true dependency to I2
+
+I4 as a true dependency to I3
+
+I4 has a true dependency to I1
+
+I5 has a true dependency to I4
+
+I5 has a true dependency to I3
+
+### 12
+
+Decode: In order
+Register rename: in order
+Issue: Out of order:
+Execution: Out of order.
+Completion: In order
+
+
+
+### 13
+
+Yes, an instruction can reach the head of ROB without having finished its execution. Consider a long latency load that misses in the last level cache. It can take more than a hundred cycles before it gets its data from memory. While the load is waiting for data, it is likely that all the older instructions complete and leave the ROB, thus load reaches the head of ROB but without having
+finished its execution.
+Other examples: First instruction of a program entering an empty ROB. 
+### 14
+
+Direct mapped cache:
+0x34 miss
+0x74 miss
+0x30 miss
+0x10 miss
+0x37 hit
+0x70 miss
+0x16 hit
+0x34 miss
+0x10 hit 
+0x77 miss
+
+
+2 way set assosiative cache:
+0x34 miss
+0x74 miss
+0x30 hit
+0x10  miss
+0x37 hit 
+0x70 miss
+0x16 miss
+0x34  miss
+0x10 hit
+0x77  miss
+
+### 15
+
+Temporal locality: Instructions and data used recently have a higher chance of being used close in time. For instructions this is usually the case due to loops using the a lot of same instructions in each loop iteration. For data this is usually the case because of loop iteration counter, and other loop variables (eg. constant variable used in each iteration).
+
+Spatial locality means data and instructions close in memory are accessed close together in time. For instructions this is due to the fact  that instructions are often fetched in order, except for when the instructions is a branch, jump or return instruction. For data this is usually the case when working with arrays, or local variables stored close in a stack frame.  
+
+### 16
+
+Page offset: 11 bits
+
+Physical page number: 1gb/2kb = 19 bits
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## 2024
+
+### 1
+
+Number of pipelines
+
+### 2
+
+Direct mapped do not need replacement policy
+
+
+### 3
+
+All? 
+
+
+### 4
+
+TLB hit -> cache miss -> memory
+
+### 5
+
+Pipeline
+
+### 6
+
+L1 instruction cache
+
+### 7
+
+LSC exploits more memory level parallelism (MLP).
+
+### 8
+
+Magnetic disc
+
+
+### 9
+
+Three principles of quantatative design:
+- Exploit parallelity: Use different levels of paralellism to increase performance for independent tasks. This can be thread level parallelism (multiple cores running different threads/processes), instruction level parallelism (out of order execution with multiple functional units), Memory level parallism (decreasing memory waiting times by overlapping stores and loads), data level parallelism (Vector instructions / SIMD) and more.
+- Leveraging locality, both in instructions and data. Temporal locality means instructions and data that have been used recently have a higher chance of being used again within a short time frame. Spatial locality is that instructions and data next to each other in memory are often used after eachother. 
+- Common case optimizations: Instructions used often should be optimized for, such that we can improve overall performance by focusing on the instructions and patterns most used. 
+
+
+
+### 10
+
+
+TIME = InstructionCount \* CPI \* Clockperiod
+
+10s = 1 000 000  \* CPI  \*  1/2 000 000 hz
+CPI = (10s \*2 000 000) / 1000 000 inst = 20
+
+
+
+### 11
+
+
+Register rename: Allocates an available physical register for the output register, and looks up the current corresponding physical registers for the input. Separate physical slots let old and new versions of the same architectural register coexist, removing WAR (anti-dependences) and WAW (output dependences). RAW remains because the reader still needs the value produced by an earlier instruction. The CPU has more physical registers than the architectural registers visible to software so it can hold those multiple versions.
+
+
+Operand fetch?: Reads source values that are already ready. For a value that hasn’t been produced yet (an older instruction writing to this architectural register of instruction), the instruction carries the physical register tag it’s waiting for, such as P21
+
+Dispatch: Dispatch inserts instructions into the issue buffer of the appropriate functional unit and the reorder buffer in program order. It is hence the last in-order stage of the front-end.
+
+Issue buffer: Issue buffers contain instructions that are ready to execute. They sit in the issue buffer from they are dispatched until their operands are ready. Then they are issued and eventually complete execution.
+
+
+Reorder buffer: Tracks every instruction from dispatch to completion. New entries go at the tail. The head holds the oldest instruction. If it’s still waiting, younger instructions can finish executing but must wait to complete. A fault recorded in the ROB is handled when the faulting instruction reaches the head. The purpose is to enable in-order instruction completion.
+
+
+Store queue:
+Tracks stores before completion, holding their address and data once available. A wrong-path store can still be discarded here. 
+
+Store buffer:
+Holds completed stores until their writes can go to the memory hierarchy.
+
+
+Complete: The instruction leaves the head of the ROB and its effect becomes official. For a register write, the new physical register becomes the committed home of the result, and the old physical register can be freed. A store completes by moving from the store queue to the store buffer.
+
+Retire: In Lecture 4’s terminology, a store retires when it writes to the memory hierarchy and leaves the store buffer. For other instructions, completion and retirement happen togethe
+
+
+### 12
+
+1. A non branch instruction makes the IF fetch from PC+4 (assuming 32 bit instruction format). 
+2. Conditional branch instructions: For a conditional branch instruction, the branch direction predictor predicts whether the branch will be taken or not. In case of a not-taken prediction, the PC is incremented by 4 to point to the sequentially next instruction. In case of a taken prediction, the branch target buffer provides the target address for the PC. If there is a miss in the branch target buffer, the PC is incremented to the sequentially next instruction by adding 4.
+3. Call instruction: Call instructions are always taken, so there is no need to consult the branch direction predictor. The branch target buffer provides the target address for the PC. Further, branch PC + 4 is written to the return address stack, which will be used by the corresponding return instruction.
+4. Return instruction: Return instructions are also always taken, so there is no need to consult the branch direction predictor. The target address is popped from the return address stack where the corresponding call pushed the correct return address.
+
+The instruction type can be stored in branch target buffer along with the target address. When the branch target buffer is indexed with the PC, a hit would indicate that the PC corresponds to a branch instruction. The branch target buffer entry would provide the branch type (i.e., conditional, call, return, etc.) and the target address (except for return instructions)
+### 13
+
+1:
+Offset = 6 bits (64 byte blocks)
+
+32 KB / 16 = 2 KB (16 ways in a set)
+2 KB / 64B = 32 (number of sets). 
+Index = 5 bits
+
+Tag = 21 bits. 
+
+2:
+21 bits \* (32KB/64B) lines = 21* 512 bits = 10752 bits = 1344 bytes.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ## 2023
 

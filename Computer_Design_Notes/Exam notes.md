@@ -650,7 +650,7 @@ Optimal pipeline depth:
 - Also dynamic power increases with clock frequency.
 
 
-# 4 - Out-of-order execution
+## 4 - Out-of-order execution
 
 Limitations of scalar pipelines:
 - Unifying instruction types is a problem
@@ -897,6 +897,7 @@ Branch prediction goal:
 
 Static branch prediction:
 - A single static policy for all branches is unlikely to work.
+
 
 Branch history table (BHT):
 - Hash the PC of a branch into small buffer which stores the branch outcome and use for making prediction.
@@ -1605,9 +1606,127 @@ Take aways:
 
 
 
+## Arm - guest lecture
 
 
 
 
+Why Out-of-order execution?
+- More instruction level parallelism.
+- Increase performance and efficiency.
+- Limit blocking effect of instruction dependencies.
+- Not waste energy and power.
 
+
+![[{5435C271-034F-46FA-94E5-8534D5073376}.png]]
+![[{0B671F8D-7C56-4AB6-99FD-34C676C26BA0}.png|221]]![[{936C46E4-2192-4630-BAE3-43EA5AE9AD0B}.png|229]]
+#### Fetch:
+- In order.
+- Retrieves data from instruction cache.
+
+Pre decode:
+- Splits induvidual instructions (useful when variable length).
+- Identifies branch instructions.
+
+Fetch buffer:
+- Queues instructions before next stage.
+
+Return address stack:
+- Quickly identify the target address of a return instruction.
+
+Branch Target Buffer:
+- A cache for branch prediction targets.
+
+Branch History Table:
+- An example of a predictor algorithm based on the taken/not taken history of a branch and its address.
+
+
+#### Decode:
+- In order.
+- Decode maps the architectural instructions (machine instruction) to the implementation specific micro-operations (microOps).
+
+
+#### Register rename
+- In order.
+- Instruction registers are architectural registers
+- By mapping and replacing registers out of a pool of physical registers, dependencies can be resolved.
+- A physical register file has often many more registers than the instruction set architecture.
+- Eliminates anti dependencies and output dependencies.
+
+#### Dispatch:
+- In order.
+- Each instruction goes to their respective issue queue and the Reorder Buffer.
+- Also checks for full issue queue/reorder buffer, exceptions, mispredictions and fences.
+
+
+
+
+#### Issue queue and execute:
+- Out of order.
+- Divided into type of instructions (FP, INT, MEM).
+- Instruction executes when: Both operands ready, execution unit ready.
+
+
+#### Reorder buffer.
+- Head: Oldest instruction, next to commit.
+- Tail: Where you insert the new instructions.
+- Manages execeptions, keeps track of speculative instructions, and controls flushing/rolling back of state.
+- Releases instructions in program order to the commit stage. 
+
+#### Commit (Complete/retire)
+- Final stage; Before, all instruction state is considered speculative. 
+- Instruction register state is writte back to the register file.
+- An instruction reaching this state marks the actual progress of the software running.
+
+
+
+
+#### Statistical sampling and bias:
+- Statistical sampling distributes the runtime over the number of collected samples.
+- Time proportional sampling: The probability of sampling an instruction must be proportional to its contribution on overall runtime.
+- Golden reference: Detailed baseline for comparison.
+
+![[{FB2922C6-A5D7-4DBC-ADF1-661674A19E68}.png]]
+
+
+Software profilers:
+- Not time proportional due to systemic biases.
+- The interrupted program’s saved PC can be ahead of the instruction actually blocking progress.
+
+
+Frontend-Tagging Profilers:
+- Not time proportional due to systemic biases.
+- It picks an instruction before it executes. A back-end stall can back up the front end, making it more likely to tag an instruction stuck there than the instruction causing the stall.
+
+
+Last committed instruction profilers:
+- Not time proportional due to systemic biases.
+- While a load blocks commit, the last instruction that already committed keeps getting credit for the wait.
+
+
+Next committing Instruction profilers:
+- Not time proportional due to systemic biases.
+- During branch recovery, the first instruction to commit afterward can get credit for time lost to the branch.
+
+![[{53D0B8EE-60AB-4E6B-8DE2-3BF20ED43D57}.png]]
+#### TIP - Time proportional Instruction Profiling:
+- looks at what’s happening at commit when the sample is taken.
+- Commit state and who gets sample:
+	- Computing: Split it among the \(n\) instructions committing that cycle. Each gets \(1/n\).
+	- Stalled: The instruction blocking commit, such as a load waiting for memory.
+	- Flushed: The instruction that caused the flush, such as a mispredicted branch.
+	- Drained: The next instruction to arrive and commit. An instruction-cache miss can leave the pipeline waiting for it.
+
+Golden reference:
+
+![[{63C3AD88-557E-4482-8A06-EDA1061C2F12}.png]]
+
+
+#### TEA - Time proportional Event Analysis:
+
+- Time-Proportional Event Analysis uses commit-based sampling and also records which performance events account for the time, such as an L2 data-cache miss or a data-TLB miss. Each instruction carries a performance signature vector with event information. If an instruction is sampled while it’s blocking commit, TEA can wait until it commits to retrieve that record.
+
+- TEA presents this information as per-instruction cycle stacks, which break an instruction’s attributed time down by cause. In the lecture’s LBM example, TEA identified a load slowed by exposed L2 misses. Software prefetching reduced that delay and produced a 1.28× application speedup.
+
+![[{78FCBB33-7015-49F8-B903-264A3CB4B8F0}.png]] 
 
